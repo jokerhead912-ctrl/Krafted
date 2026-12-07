@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Krafted v7.30.3</title>
+<title>Krafted v7.30.4</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='black'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='50' font-weight='bold' fill='white' text-anchor='middle' dominant-baseline='central'%3EK%3C/text%3E%3C/svg%3E">
 <!-- PWA Meta -->
 <meta name="theme-color" content="#1a1a1a">
@@ -4709,7 +4709,7 @@ function showWelcome() {
 // so console.log calls referencing it at startup don't print "undefined".
 // Update this when bumping the version.
 // ============================================================
-var KRAFTED_VERSION = '7.30.3';
+var KRAFTED_VERSION = '7.30.4';
 // v7.26.0: how many videos may decode at once. This used to be a hard-coded
 // 4, but the number that works is a property of the machine (hardware
 // decoders, GPU), so it is a setting. Declared up here so both the state
@@ -27316,7 +27316,7 @@ window.addEventListener('drop', function(e){
       function _release(u) { try { URL.revokeObjectURL(u); } catch (e) {} }
       function _viaBitmap() {
         if (typeof createImageBitmap !== 'function') return Promise.reject(new Error('no createImageBitmap'));
-        return createImageBitmap(blob).then(function (bmp) {
+        return createImageBitmap(blob, {colorSpaceConversion: 'none'}).then(function (bmp) {
           return { source: bmp, w: bmp.width, h: bmp.height,
                    release: function () { try { bmp.close(); } catch (e) {} } };
         });
@@ -27744,6 +27744,10 @@ function makeCascade(originX, originY, cols) {
 // `local` files get a much higher ceiling than web drags: a director's own
 // 8K render is reference material they may want to crop into, whereas a web
 // image is only ever looked at.
+// v7.30.4: image decode uses createImageBitmap(blob, {colorSpaceConversion:'none'}).
+// WITHOUT it Chrome honours an embedded cICP/cHRM/gAMA chunk (e.g. a BT.709
+// transfer) and darkens the pixels ~12 levels; macOS Preview/Finder show the
+// file's raw bytes. 'none' makes Chrome show the same true colour as Preview.
 const IMAGE_MAX_EDGE = 1280;
 // v7.5.0: was 4096. This constant is the biggest single lever on what a
 // board costs, because it sets the DECODED size, not the file size: a
@@ -27961,7 +27965,7 @@ function _handleFileDrop(e, files) {
     imgIdx++;
     try {
       // createImageBitmap is async, zero-copy, no DOM needed
-      const bitmap = await createImageBitmap(file);
+      const bitmap = await createImageBitmap(file, {colorSpaceConversion: 'none'});
       const w = bitmap.width, h = bitmap.height;
       const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
       // v7.0.37 — P2: same normalise rule as a web drag-in (was: raw, full
@@ -28247,7 +28251,7 @@ document.addEventListener('paste', e => {
         const isLast = (imgIdx === imageFiles.length - 1);
         imgIdx++;
         try {
-          const bitmap = await createImageBitmap(f);
+          const bitmap = await createImageBitmap(f, {colorSpaceConversion: 'none'});
           const w = bitmap.width, h = bitmap.height;
           const isGif = f.type === 'image/gif' || /\.gif$/i.test(f.name);
           const at = cascade(w, h);
@@ -28462,7 +28466,7 @@ document.addEventListener('paste', e => {
         // ArrayBuffer-backed Blob is stable for the entire board lifetime.
         const bytes = await blob.arrayBuffer();
         const stableBlob = new Blob([new Uint8Array(bytes)], { type: blob.type || 'image/png' });
-        const bitmap = await createImageBitmap(stableBlob);
+        const bitmap = await createImageBitmap(stableBlob, {colorSpaceConversion: 'none'});
         const w = bitmap.width, h = bitmap.height;
         bitmap.close();
         const blobUrl = URL.createObjectURL(stableBlob);

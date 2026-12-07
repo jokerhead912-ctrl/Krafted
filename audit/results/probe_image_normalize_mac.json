@@ -1,0 +1,30 @@
+{
+  "html": "/Users/kincheung/WorkBuddy/2026-07-25-10-53-37/kraftpub-dev.html",
+  "img": "/Users/kincheung/Downloads/棋手单帧/shot_17.0163_0.png",
+  "startedAt": "2026-12-07T04:35:17.669Z",
+  "errors": [],
+  "meta": {
+    "natural": {
+      "w": 3840,
+      "h": 2160
+    },
+    "normSize": 178161,
+    "normType": "image/jpeg",
+    "scale": 0.5333333333333333
+  },
+  "pixels": {
+    "w": 720,
+    "h": 405,
+    "changed": 203336,
+    "max": 69,
+    "medianDelta": [
+      0,
+      0,
+      0
+    ],
+    "n": 86815
+  },
+  "verdict": "NO_SIGNIFICANT_SHIFT",
+  "ok": true,
+  "finishedAt": "2026-12-07T04:35:19.060Z"
+}

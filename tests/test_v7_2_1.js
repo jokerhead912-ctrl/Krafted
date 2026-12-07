@@ -98,7 +98,7 @@ function before(first, second, label) {
   // to feed the gate, not to widen it. The 2-space indent makes the anchor
   // unique: the one-line form is a substring of the 12-space line just above.
   count('  item._sourceBlob = blob;\n  item._fileSize = blob.size;', 1,
-    'v7.30.3 knock-out sets _fileSize next to _sourceBlob');
+    'v7.30.4 knock-out sets _fileSize next to _sourceBlob');
 
   // The five sites must line up with the five _sourceBlob assignments that
   // hand an item a Blob: four load paths plus the v7.8.0 knock-out. If a sixth
@@ -157,7 +157,7 @@ function before(first, second, label) {
 
 // ═══ 4. a decode is always released, on both paths ═════════════════════
 (function () {
-  has('createImageBitmap(blob).then(function (bmp) {', 'web drag decodes via createImageBitmap');
+  has('createImageBitmap(blob, {colorSpaceConversion: \'none\'}).then(function (bmp) {', 'web drag decodes via createImageBitmap');
   has("release: function () { try { bmp.close(); } catch (e) {} } };",
     'the bitmap path releases with close()');
   has("release: function () { try { img.src = ''; } catch (e) {} } });",
