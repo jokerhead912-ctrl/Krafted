@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Krafted v7.31.0</title>
+<title>Krafted v7.31.1</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='black'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='50' font-weight='bold' fill='white' text-anchor='middle' dominant-baseline='central'%3EK%3C/text%3E%3C/svg%3E">
 <!-- PWA Meta -->
 <meta name="theme-color" content="#1a1a1a">
@@ -4709,7 +4709,7 @@ function showWelcome() {
 // so console.log calls referencing it at startup don't print "undefined".
 // Update this when bumping the version.
 // ============================================================
-var KRAFTED_VERSION = '7.31.0';
+var KRAFTED_VERSION = '7.31.1';
 // v7.26.0: how many videos may decode at once. This used to be a hard-coded
 // 4, but the number that works is a property of the machine (hardware
 // decoders, GPU), so it is a setting. Declared up here so both the state
@@ -27996,10 +27996,16 @@ function _handleEntryDrop(e, entries) {
   // exactly one (a folder holding a single file) imported anything.
   var pending = 0;
   var settled = false;
+  // v7.31.1: a .zip inside a dropped folder is a style pack / handoff
+  // bundle, NOT a Krafted board. Only a DIRECT .kpak/.zip drop opens a
+  // board; opening an archive found inside a folder triggered the
+  // Append/Replace confirm mid-import and merged a second board over the
+  // first, duplicating cards and folder groups.
+  const _isFolderDrop = entries.some(function(en) { return !!en.isDirectory; });
 
   function settle() {
     pending--;
-    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles); }
+    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles, _isFolderDrop); }
   }
 
   function readEntry(entry, path) {
@@ -28036,11 +28042,26 @@ function _handleEntryDrop(e, entries) {
 
   entries.forEach(function(entry) { readEntry(entry, ''); });
   // Nothing to read (every entry unreadable): settle now or the drop is lost.
-  if (pending === 0 && !settled) { settled = true; _finishFolderImport(e, allFiles); }
+  if (pending === 0 && !settled) { settled = true; _finishFolderImport(e, allFiles, _isFolderDrop); }
 }
 
-function _finishFolderImport(e, allFiles) {
+function _finishFolderImport(e, allFiles, isFolderDrop) {
   if (allFiles.length === 0) return;
+  // v7.31.1: archive guard. Direct .kpak/.zip drops still open a board;
+  // archives discovered INSIDE a dropped folder are skipped with a clear
+  // toast instead of being fed to loadBoardFromFile().
+  if (isFolderDrop) {
+    const _isArchive = f => /\.(kpak|zip)$/i.test((f && f.name) || '');
+    const _archives = allFiles.filter(_isArchive);
+    if (_archives.length) {
+      allFiles = allFiles.filter(f => !_isArchive(f));
+      console.warn('[FileDrop] skipped', _archives.length, 'archive(s) inside folder drop');
+      try { toast(boardTextLabel(
+        'Skipped ' + _archives.length + ' archive(s) inside the folder — drop a .kpak directly to open a board',
+        '已略过文件夹内 ' + _archives.length + ' 个压缩档 — 直接拖 .kpak 先係打开版面')); } catch (e) { console.warn('[FileDrop] toast failed:', e && e.message); }
+    }
+    if (allFiles.length === 0) return;
+  } else {
   // v7.0.27: Chrome routes plain file drops on the canvas through the
   // webkitGetAsEntry path, so a dropped .kpak lands HERE, not in
   // _handleFileDrop's media filter — intercept it and open the package.
@@ -28052,6 +28073,7 @@ function _finishFolderImport(e, allFiles) {
       toast((_isZhUI() ? '读取失败：' : 'Load failed: ') + (err.message || 'unknown'));
     });
     if (allFiles.length === 0) return;
+  }
   }
   // Sort: images first, then videos, then audio
   var images = [], videos = [], audios = [];
@@ -41095,9 +41117,15 @@ async function saveBoardV6(opts) {
   // every one of those items and a cascading MEDIA LOSS DETECTED. Resolving
   // them here, while the source file is still fully intact, decouples the
   // save entirely from whatever happens to the destination path.
+  // v7.31.1: also include live blob: URLs with no retained _sourceBlob.
+  // buildKpakV6 used to resolve those by fetch(src) at pack time; a revoked
+  // or stale URL then produced "已保存，但 N 個媒體檔案寫唔到". Resolving
+  // them here from the media blob registry turns a recoverable URL into a
+  // stable Blob before any destination handle is opened.
   const _lazyItemsToMaterialize = state.items.filter(it =>
     !(it._sourceBlob instanceof Blob && it._sourceBlob.size > 0) &&
-    ((it._kpakEntry && it._kpakBlob) || (it._lazyZip && it._lazyEntry))
+    ((it._kpakEntry && it._kpakBlob) || (it._lazyZip && it._lazyEntry) ||
+     (it.src && it.src.indexOf('blob:') === 0))
   );
   const _lazyMaterializeFailed = [];
   if (_lazyItemsToMaterialize.length > 0) {
@@ -41116,9 +41144,16 @@ async function saveBoardV6(opts) {
           const lazyFile = it._lazyZip.file(it._lazyEntry);
           if (!lazyFile) throw new Error('legacy KPAK entry not found: ' + it._lazyEntry);
           it._sourceBlob = await lazyFile.async('blob');
+        } else if (it.src && it.src.indexOf('blob:') === 0) {
+          const _rm = _resolveSnapshotMedia(it.src);
+          if (!_rm || !(_rm.blob instanceof Blob) || !_rm.blob.size) {
+            throw new Error('blob source no longer available: ' + it.src);
+          }
+          it.src = _rm.src;
+          it._sourceBlob = _rm.blob;
         }
       } catch (e) {
-        console.error('[SAVE V6] pre-save materialize failed for item', it.id, e.message);
+        console.error('[SAVE V6] pre-save materialize failed for item', it.id, it.filename || '', e.message);
         _lazyMaterializeFailed.push(it.id);
       }
     }
@@ -41294,6 +41329,31 @@ async function loadBoardFromFile(file) {
   finally { state._loading = false; }
 }
 
+// v7.31.1: detect reopening the same board in Append mode. Cards that share
+// (filename, natural size, folder tags) are the same imports even after
+// auto-tidy moved them; matching groups confirm it. Appending a board onto
+// itself duplicates every card and every folder block.
+function _looksLikeSameBoard(data) {
+  try {
+    const fp = it => String(it.filename || it.audioName || '').toLowerCase() + '|' +
+      (it.natW || 0) + 'x' + (it.natH || 0) + '|' +
+      (Array.isArray(it.tags) ? it.tags.join('/') : '');
+    const cur = (state.items || []).filter(it => it && (it.filename || it.audioName));
+    const inc = (data.items || []).filter(it => it && (it.filename || it.audioName));
+    if (cur.length < 3 || inc.length < 3) return false;
+    const curKeys = new Set(cur.map(fp));
+    let hit = 0;
+    inc.forEach(it => { if (curKeys.has(fp(it))) hit++; });
+    if (hit / inc.length < 0.8) return false;
+    const curNames = new Set((state.groups || []).map(g => g.name).filter(Boolean));
+    const incNames = (data.groups || []).map(g => g.name).filter(Boolean);
+    if (!curNames.size || !incNames.size) return true;
+    let ghit = 0;
+    incNames.forEach(n => { if (curNames.has(n)) ghit++; });
+    return ghit / incNames.length >= 0.8;
+  } catch (e) { return false; }
+}
+
 // Load board from file — detects .kpak (zip) vs .json format
 async function loadBoardFile(event) {
   const file = event.target.files[0];
@@ -41429,10 +41489,20 @@ async function loadBoardFile(event) {
 
       let doAppend = false;
       if (state.items.length > 0 || state.texts.length > 0) {
-        doAppend = confirm(
+        // v7.31.1: opening a file is a REPLACE by default. The old prompt made
+        // OK = Append, so reopening the .kpak you just saved stacked a second
+        // copy of every card and folder group on top of the first — the exact
+        // "things that were never grouped got duplicated into the group"
+        // report. Cancel still lets the user merge two DIFFERENT boards.
+        doAppend = !confirm(
           'Board already has ' + (state.items.length + state.texts.length) + ' items.\n\n' +
-          'OK = Append (add to existing board)\nCancel = Replace (clear board first)'
+          'OK = Replace (open this file cleanly)\nCancel = Append (add to existing board — may duplicate cards and groups)'
         );
+        if (doAppend && _looksLikeSameBoard(data)) {
+          console.warn('[V6 LOAD] same-board Append detected — replacing instead to avoid duplicates');
+          doAppend = false;
+          try { toast(_isZhUI() ? '侦测到同一份版面，已直接替换，避免重复' : 'Same board detected — replaced instead of appending'); } catch (e) { console.warn('[V6 LOAD] toast failed:', e && e.message); }
+        }
       }
       restoreBoard(data, doAppend);
 

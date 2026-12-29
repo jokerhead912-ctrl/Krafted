@@ -323,7 +323,7 @@ const api = new Function(
   // Inside _finishFolderImport the list has to be built before it is used.
   // v7.4.0 added the folder-major sort inside this function, so the window
   // has to be wide enough to still reach the toast at the end of it.
-  const fin = fnWindow('function _finishFolderImport(e, allFiles) {', 4000);
+  const fin = fnWindow('function _finishFolderImport(e, allFiles, isFolderDrop) {', 4800);
   ok(fin !== null, '_finishFolderImport is present');
   const iNames = fin ? fin.indexOf('var _fNames = [];') : -1;
   const iToast = fin ? fin.indexOf('window.toast(') : -1;

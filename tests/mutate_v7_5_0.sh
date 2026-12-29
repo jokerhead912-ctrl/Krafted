@@ -68,15 +68,15 @@ muts = [
     ('settle() decrements but never finishes (v' + V740 + ' silent no-op)',
      "  function settle() {\n"
      "    pending--;\n"
-     "    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles); }\n"
+     "    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles, _isFolderDrop); }\n"
      "  }",
      "  function settle() {\n"
      "    pending--;\n"
      "  }"),
 
     ('the finish fires on the FIRST completion, before the walk is done',
-     "    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles); }",
-     "    if (!settled) { settled = true; _finishFolderImport(e, allFiles); }"),
+     "    if (pending <= 0 && !settled) { settled = true; _finishFolderImport(e, allFiles, _isFolderDrop); }",
+     "    if (!settled) { settled = true; _finishFolderImport(e, allFiles, _isFolderDrop); }"),
 
     # ── 5-6. the window capture listener routing ─────────────────────
     ('directory drops fall through to the flat-file path again',
