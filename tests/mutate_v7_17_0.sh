@@ -51,7 +51,7 @@ ANCHORFAIL=0
 CAUGHT=0
 FRAGILE=0
 EQUIV=0
-print "mutation check: v7.30.5 suite (.md / .txt as board text)"
+print "mutation check: v7.31.0 suite (.md / .txt as board text)"
 
 # ── (1) the gate: what counts as board text ──────────────────────────────
 
@@ -173,8 +173,8 @@ mutate "an unusable drop says nothing (the old silent behaviour)" \
 "  if (false) {"
 
 mutate "doc files are counted as skipped even though they are used" \
-"  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length + _docTextFiles.length);" \
-"  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length);"
+"  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length + _docTextFiles.length + _pptxFiles.length);" \
+"  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length + _pptxFiles.length);"
 
 mutate "the Import Text menu entry is disconnected from its input" \
 "getElementById('file-text-input').click();hideCtx()" \

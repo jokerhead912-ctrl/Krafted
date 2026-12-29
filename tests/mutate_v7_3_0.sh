@@ -6,7 +6,7 @@
 # WHAT IS BEING BROKEN
 #   kraftpub-dev.html, because that is where the whole fix lives: one path
 #   reader (folderTagsFromPath), one merger (mergeTags), one writer
-#   (applyImportMeta), nine call sites and the import toast.
+#   (applyImportMeta), ten call sites and the import toast.
 #
 # TWO RULES THAT KEEP THESE HONEST
 #   1. If an anchor is missing the mutation is SKIPPED, and a skip is

@@ -378,7 +378,7 @@ function fileWith(name, text, size) {
     'the drop path creates the cards');
   // Provenance pin (ride-along with test_v7_8_0): the shipped version must
   // appear in a source comment, and version_scan rewrites this string on bump.
-  ok(src.indexOf('// v7.30.5:') > 0, 'the shipped version has provenance comments');
+  ok(src.indexOf('// v7.31.0:') > 0, 'the shipped version has provenance comments');
 }
 
 // S8. the drop path is EXECUTED, not just present. The expressions that decide
@@ -401,13 +401,15 @@ function fileWith(name, text, size) {
   ok(!!sm, 'the skipped count in the drop handler has the expected shape');
   if (sm) {
     const countSkipped = new Function(
-      'files', 'imageFiles', 'videoFiles', 'audioFiles', '_docTextFiles', 'return ' + sm[1]);
-    eq(countSkipped([1, 2, 3, 4, 5], [1], [2], [3], [4]), 1,
+      'files', 'imageFiles', 'videoFiles', 'audioFiles', '_docTextFiles', '_pptxFiles', 'return ' + sm[1]);
+    eq(countSkipped([1, 2, 3, 4, 5], [1], [2], [3], [4], []), 1,
       'a drop counts only what it could not use as skipped');
-    eq(countSkipped([1, 2, 3], [1], [2], [3], []), 0,
+    eq(countSkipped([1, 2, 3], [1], [2], [3], [], []), 0,
       'when every file is used, nothing is reported as skipped');
-    eq(countSkipped([1, 2], [], [], [], [1, 2]), 0,
+    eq(countSkipped([1, 2], [], [], [], [1, 2], []), 0,
       'a drop of only .md files reports nothing skipped (they are used, not skipped)');
+    eq(countSkipped([1, 2], [], [], [], [], [1, 2]), 0,
+      'a drop of only .pptx files reports nothing skipped (they are used, not skipped)');
   }
 
   const fm = src.match(/importDocTextFiles\(_docTextFiles, function \(i\) \{ return \{ x: ([^,]+), y: (.*?) \}; \}\);/);

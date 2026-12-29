@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Krafted v7.30.5</title>
+<title>Krafted v7.31.0</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='black'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='50' font-weight='bold' fill='white' text-anchor='middle' dominant-baseline='central'%3EK%3C/text%3E%3C/svg%3E">
 <!-- PWA Meta -->
 <meta name="theme-color" content="#1a1a1a">
@@ -4709,7 +4709,7 @@ function showWelcome() {
 // so console.log calls referencing it at startup don't print "undefined".
 // Update this when bumping the version.
 // ============================================================
-var KRAFTED_VERSION = '7.30.5';
+var KRAFTED_VERSION = '7.31.0';
 // v7.26.0: how many videos may decode at once. This used to be a hard-coded
 // 4, but the number that works is a property of the machine (hardware
 // decoders, GPU), so it is a setting. Declared up here so both the state
@@ -12378,6 +12378,394 @@ function importDocTextFiles(files, posAt) {
       try { toast(boardTextLabel('Could not read ', '读唔到 ') + (file.name || '')); } catch (e) {}
     });
   });
+}
+
+
+// v7.31.0 — PowerPoint .pptx import: render each slide to an image on the board.
+// Uses the already-inlined JSZip + DOMParser + Canvas; no external dependency.
+// A .pptx is a ZIP of XML + media — there are no pre-rendered slide images, so
+// we draw each slide's background, pictures, shapes and text in slide order.
+// Layout fidelity is "good enough for a reference board", NOT a Office renderer:
+// tables/charts/effects are not reproduced. .ppt (97-2003 OLE2) is rejected with
+// an honest hint to save as .pptx.
+// v7.31.0: PPTX slide import — render each slide to an image card on the board.
+const PPTX_MAX_EDGE = 1600;
+const PPTX_MAX_BYTES = 120 * 1024 * 1024;
+const PPTX_NS = {
+  A: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+  P: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+  R: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+};
+const SCHEME_COLORS = {
+  tx1: '#111111', tx2: '#333333', bg1: '#ffffff', bg2: '#f2f2f2',
+  dk1: '#111111', lt1: '#ffffff', dk2: '#333333', lt2: '#f2f2f2',
+  accent1: '#4472c4', accent2: '#ed7d31', accent3: '#a5a5a5',
+  accent4: '#ffc000', accent5: '#5b9bd5', accent6: '#70ad47',
+  hlink: '#0563c1', folHlink: '#954f72'
+};
+
+function pptxNormPath(base, target) {
+  if (!target) return '';
+  let t = String(target).replace(/\\/g, '/').replace(/^\/+/, '');
+  if (/^https?:\/\//i.test(t)) return '';
+  const parts = (base ? base.split('/') : []);
+  parts.pop();
+  t.split('/').forEach(function (seg) {
+    if (!seg || seg === '.') return;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  });
+  return parts.join('/');
+}
+
+function pptxRels(zip, partPath) {
+  const dir = partPath.split('/'); dir.pop();
+  const idx = partPath.lastIndexOf('/');
+  const rpath = (idx < 0 ? '' : partPath.slice(0, idx + 1)) + '_rels/' + partPath.slice(idx + 1) + '.rels';
+  const f = zip.file(rpath);
+  if (!f) return Promise.resolve({});
+  return f.async('string').then(function (xml) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const out = {};
+    Array.from(doc.getElementsByTagName('Relationship')).forEach(function (rel) {
+      out[rel.getAttribute('Id')] = pptxNormPath(partPath, rel.getAttribute('Target'));
+    });
+    return out;
+  });
+}
+
+function pptxFill(el) {
+  // direct <a:solidFill> only (first level)
+  if (!el) return null;
+  for (let i = 0; i < el.children.length; i++) {
+    const c = el.children[i];
+    if (c.localName === 'solidFill' && c.namespaceURI === PPTX_NS.A) {
+      for (let j = 0; j < c.children.length; j++) {
+        const cc = c.children[j];
+        if (cc.localName === 'srgbClr') return '#' + (cc.getAttribute('val') || '000000');
+        if (cc.localName === 'schemeClr') return SCHEME_COLORS[cc.getAttribute('val')] || '#111111';
+        if (cc.localName === 'sysClr') return '#' + (cc.getAttribute('lastClr') || '000000');
+      }
+      return null;
+    }
+    if (c.localName === 'noFill' && c.namespaceURI === PPTX_NS.A) return 'none';
+  }
+  return null;
+}
+
+function pptxBlipOf(el) {
+  if (!el) return null;
+  for (let i = 0; i < el.children.length; i++) {
+    const c = el.children[i];
+    if (c.localName === 'blipFill' || c.localName === 'spPr') {
+      const r = pptxBlipOf(c);
+      if (r) return r;
+    }
+    if (c.localName === 'blip') {
+      const rid = c.getAttributeNS(PPTX_NS.R, 'embed') || c.getAttribute('r:embed');
+      if (rid) return { rid: rid, el: c };
+    }
+  }
+  return null;
+}
+
+function pptxXfrm(el) {
+  if (!el) return null;
+  for (let i = 0; i < el.children.length; i++) {
+    const c = el.children[i];
+    if (c.localName === 'xfrm' && c.namespaceURI === PPTX_NS.A) {
+      function num(tag, parent) {
+        for (let k = 0; k < parent.children.length; k++) {
+          if (parent.children[k].localName === tag) {
+            return {
+              x: +(parent.children[k].getAttribute('x') || 0),
+              y: +(parent.children[k].getAttribute('y') || 0),
+              cx: +(parent.children[k].getAttribute('cx') || 0),
+              cy: +(parent.children[k].getAttribute('cy') || 0)
+            };
+          }
+        }
+        return null;
+      }
+      return { off: num('off', c), ext: num('ext', c), chOff: num('chOff', c), chExt: num('chExt', c),
+               rot: +(c.getAttribute('rot') || 0) / 60000 };
+    }
+  }
+  return null;
+}
+
+function pptxLoadImage(blob) {
+  return new Promise(function (resolve, reject) {
+    const img = new Image();
+    img.onload = function () { resolve(img); };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(blob);
+  });
+}
+
+function pptxWrapText(ctx, text, maxW) {
+  if (maxW <= 8) return [text];
+  const lines = [];
+  String(text).split('\n').forEach(function (para) {
+    let cur = '';
+    for (let i = 0; i < para.length; i++) {
+      const ch = para[i];
+      const test = cur + ch;
+      if (ctx.measureText(test).width > maxW && cur) {
+        lines.push(cur); cur = ch;
+      } else cur = test;
+    }
+    lines.push(cur);
+  });
+  return lines;
+}
+
+async function renderPptxSlide(slideXml, rels, mediaCache, zip, sldW, sldH) {
+  const scale = Math.min(1, PPTX_MAX_EDGE / Math.max(sldW, sldH));
+  const W = Math.max(1, Math.round(sldW * scale));
+  const H = Math.max(1, Math.round(sldH * scale));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  const doc = new DOMParser().parseFromString(slideXml, 'application/xml');
+
+  // Preload all images referenced by this slide so drawing can be synchronous
+  const imgByRid = {};
+  const blipNodes = Array.from(doc.getElementsByTagNameNS(PPTX_NS.A, 'blip'));
+  for (let i = 0; i < blipNodes.length; i++) {
+    const rid = blipNodes[i].getAttributeNS(PPTX_NS.R, 'embed');
+    if (!rid || imgByRid[rid] || !rels[rid]) continue;
+    if (!mediaCache[rels[rid]]) {
+      const mf = zip.file(rels[rid]);
+      if (mf) mediaCache[rels[rid]] = await pptxLoadImage(await mf.async('blob'));
+    }
+    imgByRid[rid] = mediaCache[rels[rid]] || null;
+  }
+
+  function drawImageBlip(rid, x, y, w, h, srcRect) {
+    const img = imgByRid[rid];
+    if (!img || w <= 0 || h <= 0) return;
+    let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+    if (srcRect) {
+      const l = (+srcRect.getAttribute('l') || 0) / 100000;
+      const t = (+srcRect.getAttribute('t') || 0) / 100000;
+      const r = (+srcRect.getAttribute('r') || 0) / 100000;
+      const b = (+srcRect.getAttribute('b') || 0) / 100000;
+      sx = sw * l; sy = sh * t; sw = Math.max(1, sw * (1 - l - r)); sh = Math.max(1, sh * (1 - t - b));
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  }
+
+  // Background
+  const bg = Array.from(doc.getElementsByTagNameNS(PPTX_NS.P, 'bg'))[0];
+  if (bg) {
+    const bfill = pptxFill(bg);
+    if (bfill && bfill !== 'none') { ctx.fillStyle = bfill; ctx.fillRect(0, 0, W, H); }
+    const bi = pptxBlipOf(bg);
+    if (bi && imgByRid[bi.rid]) drawImageBlip(bi.rid, 0, 0, W, H, null);
+  }
+
+  function drawTxBody(txBody, x, y, w, h, tr) {
+    if (!txBody) return;
+    const bp = Array.from(txBody.children).find(function (n) { return n.localName === 'bodyPr'; });
+    const ins = function (attr, dflt) { return bp ? (+bp.getAttribute(attr) || dflt) * tr.sx : dflt * tr.sx; };
+    const lIns = ins('lIns', 91440), rIns = ins('rIns', 91440), tIns = ins('tIns', 45720), bIns = ins('bIns', 45720);
+    const anchor = bp ? (bp.getAttribute('anchor') || 't') : 't';
+    const paras = Array.from(txBody.children).filter(function (n) { return n.localName === 'p'; });
+    const allLines = [];
+    paras.forEach(function (p) {
+      const pPr = Array.from(p.children).find(function (n) { return n.localName === 'pPr'; });
+      const algn = pPr ? (pPr.getAttribute('algn') || 'l') : 'l';
+      const marL = pPr ? (+pPr.getAttribute('marL') || 0) * tr.sx : 0;
+      const runs = [];
+      Array.from(p.children).forEach(function (n) {
+        if (n.localName === 'r' || n.localName === 'fld') {
+          const rPr = Array.from(n.children).find(function (k) { return k.localName === 'rPr'; });
+          const tNode = Array.from(n.children).find(function (k) { return k.localName === 't'; });
+          const txt = tNode ? tNode.textContent : '';
+          const sz = rPr ? (+rPr.getAttribute('sz') || 1800) / 100 : 18;
+          const fpx = Math.max(6, sz * 12700 * tr.sx);
+          const col = pptxFill(rPr) || '#111111';
+          const bold = rPr && /^(1|true)$/i.test(rPr.getAttribute('b') || '');
+          const italic = rPr && /^(1|true)$/i.test(rPr.getAttribute('i') || '');
+          runs.push({ text: txt, fpx: fpx, col: col, bold: bold, italic: italic });
+        } else if (n.localName === 'br') {
+          runs.push({ br: true });
+        }
+      });
+      if (!runs.length) { allLines.push({ text: '', algn: algn, marL: marL, fpx: 12 * 12700 * tr.sx, col: '#111111' }); return; }
+      let cur = [];
+      function flush() {
+        const fpx = (cur.find(function (r) { return !r.br; }) || {}).fpx || 18 * 12700 * tr.sx;
+        allLines.push({ runs: cur, text: cur.map(function (r) { return r.br ? '' : r.text; }).join(''), algn: algn, marL: marL, fpx: fpx,
+                        col: (cur[0] || {}).col || '#111111' });
+        cur = [];
+      }
+      runs.forEach(function (r) { if (r.br) flush(); else cur.push(r); });
+      flush();
+    });
+    const lineH = allLines.reduce(function (m, l) { return Math.max(m, l.fpx * 1.25); }, 0) || 14;
+    const totalH = allLines.length * lineH;
+    let startY = y + tIns;
+    if (anchor === 'ctr') startY = y + (h - totalH) / 2;
+    else if (anchor === 'b') startY = y + h - bIns - totalH;
+    ctx.textBaseline = 'top';
+    allLines.forEach(function (l, idx) {
+      const ly = startY + idx * lineH;
+      const lx = x + lIns + l.marL;
+      const maxW = Math.max(8, w - lIns - rIns - l.marL);
+      if (l.runs) {
+        // single-font line wrap; keeps run colours approximately
+        const style = l.runs[0] || {};
+        ctx.font = (style.bold ? 'bold ' : '') + (style.italic ? 'italic ' : '') + style.fpx + 'px Arial, Helvetica, sans-serif';
+        ctx.fillStyle = style.col;
+        const full = l.text;
+        const lines = pptxWrapText(ctx, full, maxW);
+        lines.forEach(function (s, k) {
+          let dx = lx;
+          if (l.algn === 'ctr') dx = lx + (maxW - ctx.measureText(s).width) / 2;
+          else if (l.algn === 'r') dx = lx + maxW - ctx.measureText(s).width;
+          ctx.fillText(s, dx, ly + k * lineH);
+        });
+      } else if (l.text) {
+        ctx.font = l.fpx + 'px Arial, Helvetica, sans-serif';
+        ctx.fillStyle = l.col;
+        let dx = lx;
+        if (l.algn === 'ctr') dx = lx + (maxW - ctx.measureText(l.text).width) / 2;
+        else if (l.algn === 'r') dx = lx + maxW - ctx.measureText(l.text).width;
+        ctx.fillText(l.text, dx, ly);
+      }
+    });
+  }
+
+  function drawNode(node, tr) {
+    for (let i = 0; i < node.children.length; i++) {
+      const el = node.children[i];
+      if (el.namespaceURI !== PPTX_NS.P) continue;
+      if (el.localName === 'grpSp') {
+        const gPr = Array.from(el.children).find(function (k) { return k.localName === 'grpSpPr'; });
+        const xf = pptxXfrm(gPr);
+        let ntr = tr;
+        if (xf && xf.off && xf.ext && xf.chOff && xf.chExt && xf.chExt.cx && xf.chExt.cy) {
+          const sx = tr.sx * (xf.ext.cx / xf.chExt.cx);
+          const sy = tr.sy * (xf.ext.cy / xf.chExt.cy);
+          ntr = { sx: sx, sy: sy,
+                  ox: tr.ox + xf.off.x * tr.sx - xf.chOff.x * sx,
+                  oy: tr.oy + xf.off.y * tr.sy - xf.chOff.y * sy };
+        }
+        drawNode(el, ntr);
+        continue;
+      }
+      if (el.localName !== 'sp' && el.localName !== 'pic') continue;
+      const spPr = Array.from(el.children).find(function (k) { return k.localName === 'spPr'; });
+      const xf = pptxXfrm(spPr);
+      if (!xf || !xf.off || !xf.ext) continue;
+      const x = tr.ox + xf.off.x * tr.sx;
+      const y = tr.oy + xf.off.y * tr.sy;
+      const w = xf.ext.cx * tr.sx;
+      const h = xf.ext.cy * tr.sy;
+      if (w <= 0 || h <= 0) continue;
+      const fill = pptxFill(spPr);
+      if (fill && fill !== 'none') {
+        ctx.fillStyle = fill;
+        ctx.fillRect(x, y, w, h);
+      }
+      if (el.localName === 'pic') {
+        const bf = Array.from(el.children).find(function (k) { return k.localName === 'blipFill'; });
+        const bi = pptxBlipOf(bf);
+        const sr = bf && Array.from(bf.children).find(function (k) { return k.localName === 'srcRect'; });
+        if (bi) drawImageBlip(bi.rid, x, y, w, h, sr);
+      } else if (fill && fill !== 'none') {
+        // also honour blipFill on shapes (common for picture-filled shapes)
+        const bi = pptxBlipOf(spPr);
+        if (bi) drawImageBlip(bi.rid, x, y, w, h, null);
+      }
+      const txBody = Array.from(el.children).find(function (k) { return k.localName === 'txBody'; });
+      if (txBody) drawTxBody(txBody, x, y, w, h, tr);
+    }
+  }
+
+  const spTree = Array.from(doc.getElementsByTagNameNS(PPTX_NS.P, 'spTree'))[0];
+  if (spTree) drawNode(spTree, { ox: 0, oy: 0, sx: scale, sy: scale });
+
+  return new Promise(function (resolve) {
+    c.toBlob(function (b) { resolve(b); }, 'image/jpeg', 0.92);
+  });
+}
+
+async function pptxToSlideBlobs(file) {
+  const zip = await JSZip.loadAsync(file);
+  const pres = await zip.file('ppt/presentation.xml').async('string');
+  const pdoc = new DOMParser().parseFromString(pres, 'application/xml');
+  const sldSz = Array.from(pdoc.getElementsByTagNameNS(PPTX_NS.P, 'sldSz'))[0];
+  const sldW = +(sldSz && sldSz.getAttribute('cx') || 12192000);
+  const sldH = +(sldSz && sldSz.getAttribute('cy') || 6858000);
+  const presRels = await pptxRels(zip, 'ppt/presentation.xml');
+  const sldIds = Array.from(pdoc.getElementsByTagNameNS(PPTX_NS.P, 'sldId'))
+    .map(function (n) { return n.getAttributeNS(PPTX_NS.R, 'id') || n.getAttribute('r:id'); })
+    .filter(function (rid) { return rid && presRels[rid]; });
+  const out = [];
+  const mediaCache = {};
+  for (let i = 0; i < sldIds.length; i++) {
+    const spath = presRels[sldIds[i]];
+    const sf = zip.file(spath);
+    if (!sf) continue;
+    const srels = await pptxRels(zip, spath);
+    const blob = await renderPptxSlide(await sf.async('string'), srels, mediaCache, zip, sldW, sldH);
+    if (blob) out.push(blob);
+  }
+  return out;
+}
+
+function pptxToast(en, zh) {
+  try { toast(boardTextLabel(en, zh)); } catch (e) { console.warn('[PPTX] toast failed:', e && e.message); }
+}
+const PPTX_BOARD_W = 640, PPTX_BOARD_H = 360, PPTX_BOARD_COLS = 3;
+function isPptxFile(f) {
+  return !!f && /\.(pptx|ppt)$/i.test(String((f && f.name) || ''));
+}
+async function importPptxFiles(files, posAt) {
+  const list = (files || []).filter(isPptxFile);
+  if (!list.length) return 0;
+  let added = 0;
+  for (let fi = 0; fi < list.length; fi++) {
+    const file = list[fi];
+    if (/\.ppt$/i.test(file.name || '')) {
+      pptxToast('.ppt (97-2003) is not supported — save as .pptx and drag again',
+                '.ppt (97-2003) 唔支援 — 请另存为 .pptx 再拖入');
+      continue;
+    }
+    if (file.size > PPTX_MAX_BYTES) {
+      pptxToast('PPTX too large (' + Math.round(file.size / 1048576) + ' MB) — compress images first',
+                'PPTX 太大（' + Math.round(file.size / 1048576) + ' MB）— 请压缩图片后再试');
+      continue;
+    }
+    try {
+      const blobs = await pptxToSlideBlobs(file);
+      if (!blobs.length) {
+        pptxToast('No slides found in ' + file.name, '搵唔到幻灯片：' + file.name);
+        continue;
+      }
+      const base = (typeof posAt === 'function' ? posAt(fi) : null) || { x: 0, y: 0 };
+      for (let i = 0; i < blobs.length; i++) {
+        const b = blobs[i];
+        const col = i % PPTX_BOARD_COLS, row = (i / PPTX_BOARD_COLS) | 0;
+        const it = addImage(URL.createObjectURL(b), PPTX_BOARD_W, PPTX_BOARD_H,
+          base.x + col * (PPTX_BOARD_W + 24), base.y + row * (PPTX_BOARD_H + 24),
+          false, (fi === list.length - 1 && i === blobs.length - 1) ? true : undefined,
+          b.size, false, b);
+        if (it) { try { applyImportMeta(it, file); } catch (e) { console.warn('[PPTX] meta failed:', e && e.message); } added++; }
+      }
+      pptxToast('Imported ' + blobs.length + ' slides from ' + file.name,
+                '已汇入 ' + blobs.length + ' 页幻灯片：' + file.name);
+    } catch (err) {
+      console.warn('[PPTX] import failed:', err && err.message);
+      pptxToast('Could not read PPTX: ' + file.name, '读唔到 PPTX：' + file.name);
+    }
+  }
+  return added;
 }
 
 function handleTextUpload(ev) {
@@ -27929,7 +28317,9 @@ function _handleFileDrop(e, files) {
   const audioFiles = [];
   // v7.17.0: .md / .txt are board text, not media.
   const _docTextFiles = files.filter(function (f) { return isDocTextFile(f); });
+  const _pptxFiles = files.filter(isPptxFile);
   files.forEach((file, idx) => {
+    if (isPptxFile(file)) return;
     const isVideo = file.type.startsWith('video/');
     const isAudio = file.type.startsWith('audio/') || /\.(mp3|wav|aiff|aif|flac|ogg|m4a)$/i.test(file.name);
     if (!file.type.startsWith('image/') && !isVideo && !isAudio) return;
@@ -27939,7 +28329,7 @@ function _handleFileDrop(e, files) {
   });
   // v7.17.0: a file we cannot use used to vanish with no toast at all —
   // the same silence as a dead button. Say so instead.
-  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length + _docTextFiles.length);
+  const _skipped = files.length - (imageFiles.length + videoFiles.length + audioFiles.length + _docTextFiles.length + _pptxFiles.length);
   if (_skipped > 0) {
     try { toast(boardTextLabel('Skipped ' + _skipped + ' unsupported file(s) — images, video, audio, .md or .txt', '已略过 ' + _skipped + ' 个不支援的档案 — 图片 / 影片 / 音讯 / .md / .txt')); } catch (e) {}
   }
@@ -27953,13 +28343,16 @@ function _handleFileDrop(e, files) {
   if (_docTextFiles.length) {
     importDocTextFiles(_docTextFiles, function (i) { return { x: dropX0 + i * (DOC_TEXT_W + 24), y: dropY0 }; });
   }
+  if (_pptxFiles.length) {
+    importPptxFiles(_pptxFiles, function (i) { return { x: dropX0 + i * 40, y: dropY0 + i * 40 }; });
+  }
   // Process images SEQUENTIALLY (one at a time) to avoid memory crash.
   // v6.1.23: Use createImageBitmap() for dimension reading (zero-copy,
   // no blob URL needed for the temp decode). The canvas <img> gets the
   // blob URL only after we know the dimensions. createImageBitmap is
   // async but doesn't create a separate <img> element, so no GC churn
   // from detached DOM nodes. Bitmap is closed immediately after.
-  if (imageFiles.length > 0) pushUndo();
+  if (imageFiles.length > 0 || _pptxFiles.length > 0) pushUndo();
   let imgIdx = 0;
   async function processNextImage() {
     // v7.5.0: the batch is in, so re-run the cull with the new items.
@@ -28231,12 +28624,18 @@ document.addEventListener('paste', e => {
     }
   }
   if (allPastedFiles.length > 0) {
-    const imageFiles = [], videoFiles = [], audioFiles = [];
+    const imageFiles = [], videoFiles = [], audioFiles = [], pptxFiles = [];
     for (const f of allPastedFiles) {
       const ft = fileType(f);
       if (ft.startsWith('image/')) imageFiles.push(f);
       else if (ft.startsWith('video/')) videoFiles.push(f);
       else if (ft.startsWith('audio/')) audioFiles.push(f);
+      else if (isPptxFile(f)) pptxFiles.push(f);
+    }
+    if (pptxFiles.length) {
+      e.preventDefault();
+      const { x, y } = getPasteXY();
+      importPptxFiles(pptxFiles, function (i) { return { x: x + i * 40, y: y + i * 40 }; });
     }
     if (imageFiles.length > 0 || videoFiles.length > 0 || audioFiles.length > 0) {
       e.preventDefault();

@@ -56,7 +56,7 @@ ANCHORFAIL=0
 CAUGHT=0
 FRAGILE=0
 EQUIV=0
-print "mutation check: v7.30.5 suite (Mac mouse = Windows mouse)"
+print "mutation check: v7.31.0 suite (Mac mouse = Windows mouse)"
 
 # ── THE COMPLAINT: on macOS a plain wheel panned ──────────────────────────
 

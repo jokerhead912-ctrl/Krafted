@@ -340,8 +340,8 @@ async function main() {
         ver: (typeof KRAFTED_VERSION === 'string') ? KRAFTED_VERSION : null,
         title: document.title
       }));
-      eq(v.ver, '7.30.5', 'the served page reports KRAFTED_VERSION 7.30.5');
-      ok(/v7\.30\.5/.test(v.title), 'the document title says v7.30.5 (' + v.title + ')');
+      eq(v.ver, '7.31.0', 'the served page reports KRAFTED_VERSION 7.31.0');
+      ok(/v7\.31\.0/.test(v.title), 'the document title says v7.31.0 (' + v.title + ')');
       await page.close();
     }
 

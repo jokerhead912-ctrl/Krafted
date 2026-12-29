@@ -31,7 +31,7 @@
  *
  *   WHAT IS BEING PINNED
  *   The behaviour of the three helpers (executed, not just grepped), the
- *   fact that all nine import sites funnel through one writer, the absence
+ *   fact that all ten import sites funnel through one writer, the absence
  *   of any second hand-written filename assignment, and that no new field
  *   was added to the on-disk format.
  *
@@ -240,16 +240,17 @@ const api = new Function(
     'the path is stamped inside the folder reader, where the entry tree is walked');
 })();
 
-// ═══ 3. one writer, nine call sites ════════════════════════════════════
+// ═══ 3. one writer, ten call sites ════════════════════════════════════
 // Pitfall one: an import rule written once per call site is a rule that will
 // drift. Every path that turns a File into an item must go through the same
 // function, including the ones that carry no folder (paste, the audio upload
-// button) — otherwise the next person adds a tenth site by copying a sibling.
+// button, PPTX slide import) — otherwise the next person adds an eleventh site
+// by copying a sibling.
 (function () {
   codeCount('function applyImportMeta(item, file) {', 1, 'applyImportMeta is declared exactly once');
   const decl = (CODE.match(/function applyImportMeta\(item, file\) \{/g) || []).length;
   const calls = (CODE.match(/applyImportMeta\(/g) || []).length - decl;
-  eq(calls, 9, 'nine import sites funnel through one writer');
+  eq(calls, 10, 'ten import sites funnel through one writer');
 
   codeCount('applyImportMeta(addImage(', 4,
     'both image branches of the drop and of the paste are wrapped');
@@ -257,6 +258,7 @@ const api = new Function(
     'the drop, paste and audio-upload sites are wrapped');
   codeCount('applyImportMeta(newItem, file);', 1, 'the drop video site is wrapped');
   codeCount('applyImportMeta(newItem, f);', 1, 'the paste video site is wrapped');
+  codeCount('if (it) { try { applyImportMeta(it, file); }', 1, 'the PPTX slide site is wrapped');
 
   // The second-hand-copy detector: if anyone reinstates a hand-rolled
   // filename assignment next to a call site, the one-writer rule is already

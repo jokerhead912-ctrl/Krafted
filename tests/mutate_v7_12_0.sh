@@ -52,7 +52,7 @@ ANCHORFAIL=0
 CAUGHT=0
 FRAGILE=0
 EQUIV=0
-print "mutation check: v7.30.5 suite (image notes report)"
+print "mutation check: v7.31.0 suite (image notes report)"
 
 # ── reading order ─────────────────────────────────────────────────────────
 
