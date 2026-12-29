@@ -199,8 +199,8 @@ mutate "the hotkey stops persisting the mark" \
 # ── version ───────────────────────────────────────────────────────────────
 
 mutate "the version bump is forgotten" \
-  "var KRAFTED_VERSION = '7.30.4';" \
-  "var KRAFTED_VERSION = '7.30.3';"
+  "var KRAFTED_VERSION = '7.30.5';" \
+  "var KRAFTED_VERSION = '7.30.4';"
 
 print ""
 print "restoring…"

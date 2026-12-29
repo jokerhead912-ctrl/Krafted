@@ -1,8 +1,8 @@
-// Krafted v7.30.4 Service Worker
+// Krafted v7.30.5 Service Worker
 // Standalone file for PWA caching on GitHub Pages.
 
-const CACHE_NAME = 'krafted-v7.30.4-' + Date.now();
-const APP_VERSION = '7.30.4';
+const CACHE_NAME = 'krafted-v7.30.5-' + Date.now();
+const APP_VERSION = '7.30.5';
 
 const PRE_CACHE = ['./'];
 

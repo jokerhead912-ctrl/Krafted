@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Krafted v7.30.4</title>
+<title>Krafted v7.30.5</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='black'/%3E%3Ctext x='50' y='55' font-family='sans-serif' font-size='50' font-weight='bold' fill='white' text-anchor='middle' dominant-baseline='central'%3EK%3C/text%3E%3C/svg%3E">
 <!-- PWA Meta -->
 <meta name="theme-color" content="#1a1a1a">
@@ -4709,7 +4709,7 @@ function showWelcome() {
 // so console.log calls referencing it at startup don't print "undefined".
 // Update this when bumping the version.
 // ============================================================
-var KRAFTED_VERSION = '7.30.4';
+var KRAFTED_VERSION = '7.30.5';
 // v7.26.0: how many videos may decode at once. This used to be a hard-coded
 // 4, but the number that works is a property of the machine (hardware
 // decoders, GPU), so it is a setting. Declared up here so both the state
@@ -27244,15 +27244,19 @@ window.addEventListener('drop', function(e){
     // v7.0.20: never fail SILENTLY — if a drop reaches us but we can find
     // no URL at all, say so in the console so a console screenshot tells
     // us exactly which branch the drag died in.
-    try { console.warn('[FileDrop] drop received but no URL candidates found. html:', _rawHtml.length, 'uri:', _rawUri.length, 'plain:', _rawPlain.length); } catch (e) {}
+    // v7.30.5: all three lengths 0 with no files = Chrome's browser-level
+    // DnD state machine is wedged (v7.0.23: after many web-image drags, every
+    // later drag arrives empty until Chrome restarts). Name that, don't blame mp3.
     // v7.5.0: a console line still reads as "nothing happened" from where
     // the user is sitting -- the reported symptom was literally "拖過去冇
     // 反應". Say it on screen too, with the three payload lengths, so a
     // screenshot of the toast alone says which branch the drag died in.
+    const _emptyDrop = !_rawHtml.length && !_rawUri.length && !_rawPlain.length;
+    try { console.warn('[FileDrop] drop received but no URL candidates found. html:', _rawHtml.length, 'uri:', _rawUri.length, 'plain:', _rawPlain.length, 'emptyDrop:', _emptyDrop); } catch (e) {}
     try {
       toast((_isZhUI()
-        ? '呢个拖放冇带图片网址（html ' + _rawHtml.length + ' / uri ' + _rawUri.length + ' / plain ' + _rawPlain.length + '）—— 截图再 Cmd+V 最稳'
-        : 'That drag carried no image URL (html ' + _rawHtml.length + ' / uri ' + _rawUri.length + ' / plain ' + _rawPlain.length + ') - screenshot and paste instead'));
+        ? '呢个拖放冇带图片网址（html ' + _rawHtml.length + ' / uri ' + _rawUri.length + ' / plain ' + _rawPlain.length + '）' + (_emptyDrop ? '—— Chrome 拖放已卡死，重启 Chrome 就恢复；或截图再 Cmd+V' : ' —— 截图再 Cmd+V 最稳')
+        : 'That drag carried no image URL (html ' + _rawHtml.length + ' / uri ' + _rawUri.length + ' / plain ' + _rawPlain.length + ')' + (_emptyDrop ? ' - all payloads empty: Chrome drag-and-drop is wedged, restart Chrome (or screenshot and paste)' : ' - screenshot and paste instead')));
     } catch (e) {}
     return;
   }
